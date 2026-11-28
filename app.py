@@ -56,7 +56,7 @@ from tools.inspection_store import (
 )
 
 
-APP_VERSION = "v0.6.49"
+APP_VERSION = "v0.6.50"
 
 
 @st.cache_resource(show_spinner=False)
@@ -68,7 +68,7 @@ def _display_release_modules(release):
              'tools.home_model_performance', 'tools.kpi_slide', 'tools.portal_notifications',
              'tools.portal_users', 'tools.production_preparation_ui', 'tools.quality_notifications',
              'tools.recurrence_watchlist', 'tools.smt_input_tool', 'tools.smt_model_comparison',
-             'tools.smt_quality_dashboard']
+             'tools.smt_quality_dashboard', 'tools.time_management']
     for name in names:
         if name in sys.modules:
             importlib.reload(sys.modules[name])
@@ -136,11 +136,12 @@ MODULES = {
     "IQC": {"color": "#B45309", "tabs": ["Overview"]},
     "Smart Report": {"color": "#0F766E", "tabs": []},
     "Repair Info": {"color": "#1D5FBF", "tabs": []},
-    "About": {"color": "#1D5FBF", "tabs": []},
+    "About": {"color": "#1D5FBF", "tabs": ["Time Management", "About the portal"]},
     "Development Hub": {"color": "#1D5FBF", "tabs": []},
 }
 
 VERSION_HISTORY = [
+    ("v0.6.50", "Add personal Time Management under About: Monday-Sunday calendar by area, activity outcomes, projects, improvements, weekly reviews, immutable history and Supabase carryover."),
     ("v0.6.49", "Select Weekly KPI Review by ISO year and labeled Monday–Sunday week, aligning saved selections, daily columns and weekly comparisons."),
     ("v0.6.48", "Standardize action summary cards at the compact height and shorten their labels and descriptions."),
     ("v0.6.47", "Add Notification occurrence cards with optional owner and due date, a dedicated Kanban column and separate statistics from active actions."),
@@ -11803,7 +11804,11 @@ def render_page() -> None:
     elif module == "Model Comparison":
         model_comparison_page(MODULES[module]["color"])
     elif module == "About":
-        about_page()
+        if tab == "Time Management":
+            from tools.time_management import render as render_time_management
+            render_time_management()
+        else:
+            about_page()
     elif module == "Development Hub":
         if development_access(st.session_state):
             from tools.development_hub import render
