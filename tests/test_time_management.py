@@ -221,7 +221,7 @@ tm.render(store=store)
     at.radio(key="tm_week_view").set_value("List").run()
     assert not at.exception
     markup = next(element.proto.body for element in at.get("html") if "tm-week-list" in element.proto.body and "<table" in element.proto.body)
-    assert "Copy weekly table" in markup and "Review FPY" in markup and "Staff meeting" in markup
+    assert "Copy weekly table as image" in markup and "Review FPY" in markup and "Staff meeting" in markup
     next(b for b in at.button if b.label=="Close week").click().run()
     assert not at.exception and store.load(START)["state"]=="Closed"
     assert at.button(key="tm_new_activity").disabled
