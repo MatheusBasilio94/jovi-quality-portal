@@ -407,7 +407,7 @@ COPY_WEEK_SCRIPT = r"""<script>
     };
 
     const tablePng = async (table) => {
-        const widths = [110, 140, 230, 110, 100, 230, 230, 230, 110];
+        const widths = [112, 140, 218, 126, 104, 274, 228, 210, 126];
         const padding = 10;
         const lineHeight = 20;
         const canvas = document.createElement("canvas");
@@ -421,7 +421,10 @@ COPY_WEEK_SCRIPT = r"""<script>
                 context.font = font;
                 return {
                     width: widths[index], font, color: style.color, background: style.backgroundColor,
-                    lines: wrapText(cell.textContent, context, widths[index] - 2 * padding),
+                    centered: style.textAlign === "center", middle: style.verticalAlign === "middle",
+                    lines: style.whiteSpace === "nowrap"
+                        ? [cell.textContent.trim().replace(/\s+/g, " ")]
+                        : wrapText(cell.textContent, context, widths[index] - 2 * padding),
                 };
             });
             return {cells, height: 2 * padding + lineHeight * Math.max(...cells.map(cell => cell.lines.length))};
@@ -445,8 +448,11 @@ COPY_WEEK_SCRIPT = r"""<script>
                 context.strokeRect(x, y, cell.width, row.height);
                 context.fillStyle = cell.color;
                 context.font = cell.font;
+                context.textAlign = cell.centered ? "center" : "left";
+                const textX = x + (cell.centered ? cell.width / 2 : padding);
+                const textTop = y + (cell.middle ? (row.height - lineHeight * cell.lines.length) / 2 : padding);
                 cell.lines.forEach((line, index) => {
-                    context.fillText(line, x + padding, y + padding + lineHeight * (index + 0.5));
+                    context.fillText(line, textX, textTop + lineHeight * (index + 0.5));
                 });
                 x += cell.width;
             }
@@ -537,6 +543,12 @@ div[class*="st-key-tm_add_"] button p{font-size:13px;white-space:nowrap;display:
 .tm-week-table th,.tm-week-table td{padding:8px;text-align:left;vertical-align:top;border:1px solid #d5e1f0}
 .tm-week-table th{background:#e6effa;white-space:nowrap}
 .tm-week-table td{overflow-wrap:anywhere;max-width:320px;white-space:pre-line}
+.tm-week-table th,.tm-week-table td:is(:nth-child(1),:nth-child(2),:nth-child(5)){text-align:center;vertical-align:middle;white-space:nowrap}
+.tm-week-table :is(th,td):nth-child(1){min-width:112px}
+.tm-week-table :is(th,td):nth-child(2){min-width:140px}
+.tm-week-table :is(th,td):nth-child(4){min-width:126px;white-space:nowrap}
+.tm-week-table :is(th,td):nth-child(5){min-width:104px}
+.tm-week-table th:nth-child(9){min-width:126px}
 .tm-week-table td.tm-category{background:var(--tm-tint);color:var(--tm-ink);font-weight:650}
 .tm-week-table td[class^="tm-status-"]{font-weight:650}
 .tm-week-table td.tm-status-completed{background:#dcf4e5;color:#216043}
