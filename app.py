@@ -56,7 +56,7 @@ from tools.inspection_store import (
 )
 
 
-APP_VERSION = "v0.6.50"
+APP_VERSION = "v0.6.51"
 
 
 @st.cache_resource(show_spinner=False)
@@ -141,6 +141,7 @@ MODULES = {
 }
 
 VERSION_HISTORY = [
+    ("v0.6.51", "Add distinct calendar colors, the Others category and a copyable weekly list to Time Management."),
     ("v0.6.50", "Add personal Time Management under About: Monday-Sunday calendar by area, activity outcomes, projects, improvements, weekly reviews, immutable history and Supabase carryover."),
     ("v0.6.49", "Select Weekly KPI Review by ISO year and labeled Monday–Sunday week, aligning saved selections, daily columns and weekly comparisons."),
     ("v0.6.48", "Standardize action summary cards at the compact height and shorten their labels and descriptions."),
