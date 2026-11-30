@@ -540,13 +540,13 @@ div[class*="st-key-tm_add_"] button p{font-size:13px;white-space:nowrap;display:
 .tm-copy-table:hover{background:#174a8d}.tm-copy-table:focus-visible{outline:2px solid #174a8d;outline-offset:3px}
 .tm-table-scroll{overflow-x:auto}
 .tm-week-table{border-collapse:collapse;min-width:880px;width:100%;font-size:14px;color:#1f3652}
-.tm-week-table th,.tm-week-table td{padding:8px;text-align:left;vertical-align:top;border:1px solid #d5e1f0}
+.tm-week-table th,.tm-week-table td{padding:8px;text-align:left;vertical-align:middle;border:1px solid #d5e1f0}
 .tm-week-table th{background:#e6effa;white-space:nowrap}
 .tm-week-table td{overflow-wrap:anywhere;max-width:320px;white-space:pre-line}
-.tm-week-table th,.tm-week-table td:is(:nth-child(1),:nth-child(2),:nth-child(5)){text-align:center;vertical-align:middle;white-space:nowrap}
+.tm-week-table th,.tm-week-table td:is(:nth-child(1),:nth-child(2),:nth-child(4),:nth-child(5)){text-align:center;white-space:nowrap}
 .tm-week-table :is(th,td):nth-child(1){min-width:112px}
 .tm-week-table :is(th,td):nth-child(2){min-width:140px}
-.tm-week-table :is(th,td):nth-child(4){min-width:126px;white-space:nowrap}
+.tm-week-table :is(th,td):nth-child(4){min-width:126px}
 .tm-week-table :is(th,td):nth-child(5){min-width:104px}
 .tm-week-table th:nth-child(9){min-width:126px}
 .tm-week-table td.tm-category{background:var(--tm-tint);color:var(--tm-ink);font-weight:650}
