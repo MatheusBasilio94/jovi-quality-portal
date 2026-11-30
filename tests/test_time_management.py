@@ -155,6 +155,24 @@ def test_reports_escape_markup_and_csv_formula_injection(tmp_path):
     assert "'=HYPERLINK(test)" in tm.report_csv(plan).decode("utf-8-sig")
 
 
+def test_weekly_list_includes_active_items_and_keeps_legacy_improvement_details(tmp_path):
+    store = tm.PlanStore(SESSION, cloud=False, local_root=tmp_path)
+    legacy = store.save_item(START, activity(title="Legacy improvement", kind="Improvement", baseline="7 scrap boards"), 0)
+    other = store.save_item(START, activity(title="Leadership meeting", kind="Other", status="Completed", scheduled_date="2026-11-30"), 1)
+    project = store.save_item(START, activity(title="<Review project>", kind="Project", milestone="Check MES", result="", weekly_progress="Pilot complete"), 2)
+    archived = store.save_item(START, activity(title="Archived item"), 3)
+    plan = store.archive(START, archived["items"][-1]["id"], 4)
+    table = tm.weekly_list_html(plan)
+    assert table.count(">Others</td>") == 2
+    assert table.count("<tr>") == 4
+    assert table.index("Leadership meeting") < table.index("Legacy improvement")
+    assert "&lt;Review project&gt;" in table and "<Review project>" not in table
+    assert "Check MES" in table and "Pilot complete" in table and "Archived item" not in table
+    assert tm.metrics(plan)["planned"] == tm.metrics(plan)["completed"] == 1
+    assert store.load(START)["items"][0] == legacy["items"][0]
+    assert "7 scrap boards" in tm.report_html(plan).decode()
+
+
 def test_time_management_is_nested_in_about_and_previous_content_is_retained():
     app=(Path(__file__).resolve().parents[1]/"app.py").read_text()
     assert '"About": {"color": "#1D5FBF", "tabs": ["Time Management", "About the portal"]}' in app
@@ -176,7 +194,7 @@ tm.render(store=store)
 '''
     at=AppTest.from_string(script,default_timeout=20).run()
     assert not at.exception
-    assert [t.label for t in at.tabs]==["Activities","Projects","Improvements","Weekly review"]
+    assert [t.label for t in at.tabs]==["Activities","Projects","Others","Weekly review"]
     at.button(key="tm_new_activity").click().run()
     assert not at.exception
     title=next(w for w in at.text_input if w.label=="Activity / milestone")
@@ -186,6 +204,24 @@ tm.render(store=store)
     store=tm.PlanStore(SESSION,cloud=False,local_root=tmp_path)
     saved=store.load(START)
     assert len(saved["items"])==1 and saved["items"][0]["title"]=="Review FPY"
+    at.button(key="tm_add_others_2026-12-01").click().run()
+    assert not at.exception
+    kind = next(w for w in at.selectbox if w.label == "Activity type")
+    assert kind.value == "Other" and "Improvement" not in kind.options
+    assert not any(w.label == "Validation status" for w in at.selectbox)
+    next(w for w in at.text_input if w.label == "Activity / milestone").set_value("Staff meeting")
+    next(w for w in at.selectbox if w.label == "Weekly status").set_value("Completed")
+    next(b for b in at.button if b.label == "Save activity").click().run()
+    assert not at.exception and not at.error
+    assert [(item["title"], item["kind"]) for item in store.load(START)["items"]] == [
+        ("Review FPY", "Activity"), ("Staff meeting", "Other"),
+    ]
+    at.toggle(key="tm_pending_only").set_value(True).run()
+    assert not any("Staff meeting" in b.label for b in at.button)
+    at.radio(key="tm_week_view").set_value("List").run()
+    assert not at.exception
+    markup = next(element.proto.body for element in at.get("html") if "tm-week-list" in element.proto.body and "<table" in element.proto.body)
+    assert "Copy weekly table" in markup and "Review FPY" in markup and "Staff meeting" in markup
     next(b for b in at.button if b.label=="Close week").click().run()
     assert not at.exception and store.load(START)["state"]=="Closed"
     assert at.button(key="tm_new_activity").disabled

@@ -21,8 +21,15 @@ from threading import RLock
 from uuid import uuid4, uuid5, NAMESPACE_URL
 from zoneinfo import ZoneInfo
 
-KINDS = ("Activity", "Project", "Improvement")
+KINDS = ("Activity", "Project", "Other", "Improvement")
 AREAS = ("SMT", "Assembly", "Cross-functional")
+CALENDAR_LANES = {
+    "smt": ("SMT", "Activity", "SMT"),
+    "assembly": ("Assembly", "Activity", "Assembly"),
+    "projects": ("Projects", "Project", "Cross-functional"),
+    "others": ("Others", "Other", "Cross-functional"),
+    "cross": ("Cross-functional", "Activity", "Cross-functional"),
+}
 STATUSES = ("Pending", "In progress", "Partial", "Completed")
 ORIGINS = ("Planned", "Extra")
 PROJECT_STATES = ("On track", "At risk", "Delayed", "Completed")
@@ -82,8 +89,20 @@ def active_items(plan):
     return [item for item in plan.get("items", []) if not item.get("archived")]
 
 
+def item_lane(item):
+    if item["kind"] == "Project":
+        return "projects"
+    if item["kind"] in ("Other", "Improvement"):
+        return "others"
+    return {"SMT": "smt", "Assembly": "assembly", "Cross-functional": "cross"}[item["area"]]
+
+
+def kind_label(kind):
+    return {"Other": "Other activity", "Improvement": "Other activity (process improvement)"}.get(kind, kind)
+
+
 def metrics(plan):
-    rows = [item for item in active_items(plan) if item["kind"] == "Activity"]
+    rows = [item for item in active_items(plan) if item["kind"] in ("Activity", "Other")]
     planned = [r for r in rows if r["origin"] == "Planned"]
     done = sum(r["status"] == "Completed" for r in planned)
     return {"planned": len(planned), "completed": done, "open": len(planned) - done,
@@ -312,7 +331,7 @@ def report_html(plan):
     rate = f"{stat['completion']:.0%}" if stat["completion"] is not None else "—"
     rows = []
     for r in sorted(active_items(plan), key=lambda r: (r["scheduled_date"], r["area"], r["title"])):
-        cells = [r["area"], r["kind"], r["title"], r["origin"], r.get("expected_delivery", ""), short_date(r["original_due_date"]), short_date(r["due_date"]), r["status"], r.get("result", ""), r.get("evidence", ""), r.get("next_step", ""), short_date(r.get("next_due_date"))]
+        cells = [r["area"], kind_label(r["kind"]), r["title"], r["origin"], r.get("expected_delivery", ""), short_date(r["original_due_date"]), short_date(r["due_date"]), r["status"], r.get("result", ""), r.get("evidence", ""), r.get("next_step", ""), short_date(r.get("next_due_date"))]
         rows.append("<tr>" + "".join(f"<td>{escape(str(c))}</td>" for c in cells) + "</tr>")
     review = "".join(f"<h3>{label}</h3><p>{escape(plan.get('review', {}).get(key, '')).replace(chr(10), '<br>') or '—'}</p>" for key, label in (("summary", "Weekly outcome"), ("wins", "Achievements"), ("risks", "Risks and blockers"), ("priorities", "Next week priorities")))
     sections = []
@@ -328,12 +347,115 @@ def report_html(plan):
 {''.join(sections)}<h2>Weekly review</h2>{review}<p>Closed: {escape(plan.get('closed_at') or 'Not closed')}</p></html>""".encode()
 
 
+def weekly_list_html(plan):
+    headers = ("Planned day", "Category", "Activity / milestone", "Status", "Due date",
+               "Expected delivery", "Outcome / progress", "Next step", "New due date")
+    rows = []
+    for item in sorted(active_items(plan), key=lambda r: (r["scheduled_date"], item_lane(r), r["title"].casefold())):
+        lane = item_lane(item)
+        values = (
+            short_date(item["scheduled_date"]), CALENDAR_LANES[lane][0], item["title"],
+            item["status"], short_date(item["due_date"]),
+            item.get("expected_delivery") or item.get("milestone"),
+            item.get("result") or item.get("weekly_progress") or item.get("after_impact"),
+            item.get("next_step"), short_date(item.get("next_due_date")),
+        )
+        cells = []
+        for index, value in enumerate(values):
+            style = f' class="tm-category tm-palette-{lane}"' if index == 1 else ""
+            cells.append(f"<td{style}>{escape(str(value or '—'))}</td>")
+        rows.append("<tr>" + "".join(cells) + "</tr>")
+    heading = "".join(f'<th scope="col">{label}</th>' for label in headers)
+    return f'<table class="tm-week-table"><thead><tr>{heading}</tr></thead><tbody>{"".join(rows)}</tbody></table>'
+
+
+COPY_WEEK_SCRIPT = r"""<script>
+(() => {
+    if (document.documentElement.dataset.tmWeekCopyBound) return;
+    document.documentElement.dataset.tmWeekCopyBound = "true";
+    document.addEventListener("click", async event => {
+        const button = event.target.closest?.(".tm-copy-table");
+        if (!button) return;
+        const list = button.closest(".tm-week-list");
+        const table = list.querySelector("table");
+        const feedback = list.querySelector("[role=status]");
+        const text = Array.from(table.rows, row =>
+            Array.from(row.cells, cell => cell.textContent.replace(/\s+/g, " ").trim()).join("\t")
+        ).join("\n");
+        const formatted = table.cloneNode(true);
+        formatted.style.cssText = "border-collapse:collapse;font:13px Arial,sans-serif";
+        for (const cell of formatted.querySelectorAll("th, td")) {
+            cell.style.cssText = "padding:6px 8px;text-align:left;vertical-align:top;border:1px solid #c6d3e2";
+            if (cell.tagName === "TH") cell.style.backgroundColor = "#e6effa";
+        }
+        try {
+            await navigator.clipboard.write([new ClipboardItem({
+                "text/html": new Blob([formatted.outerHTML], {type: "text/html"}),
+                "text/plain": new Blob([text], {type: "text/plain"}),
+            })]);
+            feedback.textContent = "Weekly table copied.";
+        } catch {
+            const selection = window.getSelection();
+            const range = document.createRange();
+            range.selectNode(table);
+            selection.removeAllRanges();
+            selection.addRange(range);
+            let copied = false;
+            try { copied = document.execCommand("copy"); } catch {}
+            feedback.textContent = copied
+                ? "Weekly table copied."
+                : "Table selected. Press Ctrl+C or Cmd+C to copy.";
+            if (copied) selection.removeAllRanges();
+        }
+    });
+})();
+</script>"""
+
+
+def _weekly_list(plan):
+    import streamlit as st
+    if not active_items(plan):
+        st.info("No activities planned for this week.")
+        return
+    st.html(
+        '<div class="tm-week-list"><div class="tm-list-toolbar">'
+        '<strong>All items for the selected week</strong>'
+        '<button type="button" class="tm-copy-table">Copy weekly table</button>'
+        '<span role="status"></span></div><div class="tm-table-scroll">'
+        + weekly_list_html(plan) + '</div></div>',
+    )
+    # The script is fixed; saved activity text is escaped and rendered separately.
+    st.html(COPY_WEEK_SCRIPT, unsafe_allow_javascript=True)
+
+
 CSS = """<style>
 .tm-intro{color:#52657e;margin:0 0 20px}.tm-state{font-size:14px;color:#47658b;background:#eaf2ff;border-radius:12px;padding:8px 12px;display:inline-block}
 .tm-kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin:12px 0 22px}.tm-kpi{border:1px solid #dae4f1;background:#f8fbff;border-radius:12px;padding:14px 18px;min-height:88px;box-sizing:border-box}.tm-kpi strong{display:block;color:#163d72;font-size:25px;line-height:1.4}.tm-kpi span{font-size:14px;color:#536780}
 .tm-head{font-size:14px;font-weight:650;text-align:center;color:#284667;padding:9px 0}.tm-head small{display:block;font-size:13px;font-weight:400}.tm-lane{font-size:16px;font-weight:700;padding:20px 0 0 4px;color:#203f69}.tm-sub{color:#61748c;font-size:14px}.tm-card{border:1px solid #d9e4f2;border-radius:12px;padding:18px 20px;margin:12px 0;background:white}.tm-card h3{font-size:19px;margin:0 0 8px}.tm-card p{margin:5px 0;line-height:1.5}.tm-badge{font-size:13px;background:#eaf2ff;padding:5px 9px;border-radius:7px;color:#23599c}.tm-project-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:14px}.tm-project-grid div{border-left:2px solid #dce7f6;padding-left:12px;overflow-wrap:anywhere}.tm-project-grid small{display:block;color:#5c718d;font-size:14px;margin-bottom:5px}
-div[class*="st-key-tm_cell_"]{overflow:hidden}div[class*="st-key-tm_cell_"] [data-testid="stVerticalBlock"]{gap:6px}div[class*="st-key-tm_cell_"] button{min-height:34px;padding:6px 8px;border-radius:7px;text-align:left;justify-content:flex-start}div[class*="st-key-tm_cell_"] button p{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px;max-width:100%;display:block}div[class*="st-key-tm_cell_smt"] button{background:#e3f1ff;border-color:#c6e2ff;color:#184e84}div[class*="st-key-tm_cell_assembly"] button{background:#e5f5f1;border-color:#cbe8df;color:#176555}div[class*="st-key-tm_cell_projects"] button{background:#f0ebff;border-color:#e0d6fa;color:#5a4488}div[class*="st-key-tm_cell_improvements"] button{background:#fff4dd;border-color:#f0deaf;color:#805a16}
-div[class*="st-key-tm_cell_"] button{min-height:54px}div[class*="st-key-tm_cell_"] button p{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:18px}div[class*="st-key-tm_add_"] button{min-height:34px;background:transparent;border:1px dashed #d3deec;color:#607994;font-size:13px}div[class*="st-key-tm_add_"] button p{white-space:nowrap;display:block}
+:is(.tm-palette-smt,div[class*="st-key-tm_cell_smt_"]){--tm-accent:#2563b9;--tm-ink:#17417f;--tm-card:#d6e9ff;--tm-tint:#f0f7ff}
+:is(.tm-palette-assembly,div[class*="st-key-tm_cell_assembly_"]){--tm-accent:#00836f;--tm-ink:#065b4e;--tm-card:#cbeee6;--tm-tint:#eefaf7}
+:is(.tm-palette-projects,div[class*="st-key-tm_cell_projects_"]){--tm-accent:#7844bc;--tm-ink:#542981;--tm-card:#eadcff;--tm-tint:#f7f1ff}
+:is(.tm-palette-others,div[class*="st-key-tm_cell_others_"]){--tm-accent:#b96817;--tm-ink:#793e09;--tm-card:#ffe3bc;--tm-tint:#fff7ec}
+:is(.tm-palette-cross,div[class*="st-key-tm_cell_cross_"]){--tm-accent:#526a88;--tm-ink:#344b68;--tm-card:#e1e9f3;--tm-tint:#f3f6fa}
+.tm-lane{color:var(--tm-ink);background:var(--tm-card);border-left:4px solid var(--tm-accent);padding:12px 8px;border-radius:8px;margin-top:4px;overflow-wrap:anywhere}
+div[class*="st-key-tm_cell_"]{overflow:hidden;background:var(--tm-tint);border-color:var(--tm-card)}
+div[class*="st-key-tm_cell_"] [data-testid="stVerticalBlock"]{gap:6px}
+div[class*="st-key-tm_cell_"] button{min-height:54px;padding:6px 8px;border-radius:7px;text-align:left;justify-content:flex-start;background:var(--tm-card);border:1px solid var(--tm-card);border-left:3px solid var(--tm-accent);color:var(--tm-ink)}
+div[class*="st-key-tm_cell_"] button:hover{border-color:var(--tm-accent);color:var(--tm-ink)}
+div[class*="st-key-tm_cell_"] button p{color:inherit;white-space:normal;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:18px;font-size:14px;max-width:100%}
+div[class*="st-key-tm_add_"] button{min-height:34px;background:transparent;border:1px dashed var(--tm-accent);color:var(--tm-ink)}
+div[class*="st-key-tm_add_"] button p{font-size:13px;white-space:nowrap;display:block}
+.tm-week-list{background:#fff;border:1px solid #d5e1f0;border-radius:10px;padding:12px}
+.tm-list-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;color:#203f69}
+.tm-list-toolbar strong{margin-right:auto}.tm-list-toolbar [role="status"]{font-size:13px;color:#176047}
+.tm-copy-table{border:1px solid #2463b5;background:#2463b5;color:#fff;border-radius:7px;padding:7px 12px;font:inherit;cursor:pointer}
+.tm-copy-table:hover{background:#174a8d}.tm-copy-table:focus-visible{outline:2px solid #174a8d;outline-offset:3px}
+.tm-table-scroll{overflow-x:auto}
+.tm-week-table{border-collapse:collapse;min-width:880px;width:100%;font-size:14px;color:#1f3652}
+.tm-week-table th,.tm-week-table td{padding:8px;text-align:left;vertical-align:top;border:1px solid #d5e1f0}
+.tm-week-table th{background:#e6effa;white-space:nowrap}
+.tm-week-table td{overflow-wrap:anywhere;max-width:320px;white-space:pre-line}
+.tm-week-table td.tm-category{background:var(--tm-tint);color:var(--tm-ink);font-weight:650}
 @media(max-width:800px){.tm-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.tm-project-grid{grid-template-columns:1fr}}
 </style>"""
 
@@ -375,7 +497,10 @@ def _item_editor(store, start, plan):
             st.caption(f"Carried from {week_label(old['source_week'])} · Original due: {short_date(old['original_due_date'])}")
             if old.get("previous_result"):
                 st.info("Previous result: " + old["previous_result"])
-        kind = st.selectbox("Activity type", KINDS, index=KINDS.index(old.get("kind", settings["kind"])), key=token+"kind", disabled=locked)
+        original_kind = old.get("kind", settings["kind"])
+        kinds = KINDS if original_kind == "Improvement" else KINDS[:-1]
+        kind = st.selectbox("Activity type", kinds, index=kinds.index(original_kind),
+                            format_func=kind_label, key=token+"kind", disabled=locked)
         with st.form(token, border=False):
             title = st.text_input("Activity / milestone", value=old.get("title", ""), max_chars=160, disabled=locked)
             a, b, c = st.columns(3)
@@ -440,25 +565,21 @@ def _item_editor(store, start, plan):
     dialog()
 
 
-def _calendar(rows, start, plan, month_mode=False):
+def _calendar(rows, start, plan):
     import streamlit as st
     head = st.columns([1.05] + [1]*7, gap="small")
     head[0].markdown('<div class="tm-head">Area</div>', unsafe_allow_html=True)
     for i, col in enumerate(head[1:]):
         day = start + timedelta(days=i)
         col.markdown(f'<div class="tm-head">{("Mon","Tue","Wed","Thu","Fri","Sat","Sun")[i]}<small>{short_date(day)}</small></div>', unsafe_allow_html=True)
-    lanes = [("SMT", "smt", lambda r:r["kind"]=="Activity" and r["area"]=="SMT", "Activity", "SMT"),
-             ("Assembly", "assembly", lambda r:r["kind"]=="Activity" and r["area"]=="Assembly", "Activity", "Assembly"),
-             ("Projects", "projects", lambda r:r["kind"]=="Project", "Project", "Cross-functional"),
-             ("Improvements", "improvements", lambda r:r["kind"]=="Improvement", "Improvement", "Cross-functional")]
-    if any(r["kind"]=="Activity" and r["area"]=="Cross-functional" for r in rows):
-        lanes.append(("Cross-functional", "cross", lambda r:r["kind"]=="Activity" and r["area"]=="Cross-functional", "Activity", "Cross-functional"))
-    for label, lane, belongs, kind, area in lanes:
-        lane_rows = [r for r in rows if belongs(r)]
+    for lane, (label, kind, area) in CALENDAR_LANES.items():
+        lane_rows = [r for r in rows if item_lane(r) == lane]
+        if lane == "cross" and not lane_rows:
+            continue
         counts = Counter(r["scheduled_date"] for r in lane_rows)
         height = max(128, 65 + max(counts.values(), default=0)*64)
         columns = st.columns([1.05] + [1]*7, gap="small")
-        columns[0].markdown(f'<div class="tm-lane">{label}</div>', unsafe_allow_html=True)
+        columns[0].markdown(f'<div class="tm-lane tm-palette-{lane}">{label}</div>', unsafe_allow_html=True)
         for i, column in enumerate(columns[1:]):
             day = start + timedelta(days=i)
             with column.container(border=True, height=height, key=f"tm_cell_{lane}_{day}"):
@@ -466,7 +587,7 @@ def _calendar(rows, start, plan, month_mode=False):
                     if st.button(f"{ICONS[item['status']]} {item['title']}", key=f"tm_cal_edit_{item['id']}", help=f"{item['status']} · {item['area']} · {item['title']}", width="stretch"):
                         _open_editor(item, day=day, revision=plan["revision"])
                         st.rerun()
-                if plan["state"] != "Closed" and st.button("+ Add", key=f"tm_add_{lane}_{day}", help=f"Add {kind.lower()} · {short_date(day)}", width="stretch"):
+                if plan["state"] != "Closed" and st.button("+ Add", key=f"tm_add_{lane}_{day}", help=f"Add {kind_label(kind).lower()} · {short_date(day)}", width="stretch"):
                     _open_editor(area=area, kind=kind, day=day, revision=plan["revision"])
                     st.rerun()
 
@@ -561,7 +682,7 @@ def render(store=None):
         return
     st.markdown(CSS, unsafe_allow_html=True)
     st.markdown("## Time Management")
-    st.markdown('<p class="tm-intro">Plan your week. Record outcomes. Keep projects and improvements moving.</p>', unsafe_allow_html=True)
+    st.markdown('<p class="tm-intro">Plan your week, track projects and record results.</p>', unsafe_allow_html=True)
     owner_key = store.person[:12]
     selector = "tm_selected_week_"+owner_key
     start = monday(st.session_state.get(selector, today()))
@@ -602,20 +723,26 @@ def render(store=None):
     rate = f"{stat['completion']:.0%}" if stat["completion"] is not None else "—"
     cards = [(stat["planned"],"Planned activities"),(stat["completed"],"Completed from plan"),(stat["open"],"Open from plan"),(stat["extra"],"Extra activities"),(rate,"Plan completion")]
     st.markdown('<div class="tm-kpis">'+''.join(f'<div class="tm-kpi"><strong>{value}</strong><span>{label}</span></div>' for value,label in cards)+'</div>',unsafe_allow_html=True)
-    st.caption("Plan completion covers activities. Projects and improvements are tracked separately below.")
-    a,b = st.columns([1,3])
-    pending_only = a.toggle("Open items only",key="tm_pending_only")
-    st.caption("Calendar by area · Click an activity to record results or select + Add to plan that day.")
-    visible = [r for r in active_items(plan) if not pending_only or r["status"]!="Completed"]
-    _calendar(visible,start,plan)
-    tabs = st.tabs(["Activities","Projects","Improvements","Weekly review"],
+    st.caption("Plan completion covers planned activities, including new items in Others.")
+    view_control, filter_control = st.columns([1, 3], vertical_alignment="bottom")
+    view = view_control.radio("Weekly view", ("Calendar", "List"), horizontal=True,
+                              label_visibility="collapsed", key="tm_week_view")
+    pending_only = filter_control.toggle("Open items only", key="tm_pending_only",
+                                         disabled=view == "List")
+    visible = [r for r in active_items(plan) if view == "List" or not pending_only or r["status"] != "Completed"]
+    if view == "List":
+        _weekly_list(plan)
+    else:
+        st.caption("Click an item to record results or select + Add to plan that day.")
+        _calendar(visible, start, plan)
+    tabs = st.tabs(["Activities","Projects","Others","Weekly review"],
                    key=f"tm_detail_tabs_{owner_key}_{start}", on_change="rerun")
     with tabs[0]:
         _detail_cards([r for r in visible if r["kind"]=="Activity"],plan)
     with tabs[1]:
         _detail_cards([r for r in visible if r["kind"]=="Project"],plan)
     with tabs[2]:
-        _detail_cards([r for r in visible if r["kind"]=="Improvement"],plan)
+        _detail_cards([r for r in visible if item_lane(r) == "others"],plan)
     with tabs[3]:
         _review(store,start,plan)
     with st.expander("Reports and history"):
