@@ -218,10 +218,16 @@ tm.render(store=store)
     ]
     at.toggle(key="tm_pending_only").set_value(True).run()
     assert not any("Staff meeting" in b.label for b in at.button)
-    at.radio(key="tm_week_view").set_value("List").run()
+    view = at.get("button_group")[0]
+    assert view.key == "tm_week_view" and view.value == "Calendar"
+    view.set_value("List").run()
     assert not at.exception
+    assert at.toggle(key="tm_pending_only").disabled
     markup = next(element.proto.body for element in at.get("html") if "tm-week-list" in element.proto.body and "<table" in element.proto.body)
     assert "Copy weekly table as image" in markup and "Review FPY" in markup and "Staff meeting" in markup
+    at.get("button_group")[0].set_value("Calendar").run()
+    assert not at.exception and not at.toggle(key="tm_pending_only").disabled
+    assert at.button(key="tm_add_others_2026-12-01")
     next(b for b in at.button if b.label=="Close week").click().run()
     assert not at.exception and store.load(START)["state"]=="Closed"
     assert at.button(key="tm_new_activity").disabled
