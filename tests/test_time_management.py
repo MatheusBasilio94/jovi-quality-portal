@@ -180,6 +180,16 @@ def test_time_management_is_nested_in_about_and_previous_content_is_retained():
     assert 'def about_page()' in app and 'render_cloud_storage_panel()' in app
 
 
+def test_weekly_list_styles_each_status_without_changing_the_label():
+    plan = tm.blank_plan(START)
+    plan["items"] = [tm.clean_item(activity(title=status, status=status), START)
+                     for status in tm.STATUSES]
+    markup = tm.weekly_list_html(plan)
+    for status, slug in (("Pending", "pending"), ("In progress", "in-progress"),
+                         ("Partial", "partial"), ("Completed", "completed")):
+        assert f'<td class="tm-status-{slug}">{status}</td>' in markup
+
+
 def test_ui_create_activity_save_review_and_reload(tmp_path):
     from streamlit.testing.v1 import AppTest
     script=f'''
