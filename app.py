@@ -56,7 +56,7 @@ from tools.inspection_store import (
 )
 
 
-APP_VERSION = "v0.6.53"
+APP_VERSION = "v0.6.54"
 
 
 @st.cache_resource(show_spinner=False)
@@ -141,6 +141,7 @@ MODULES = {
 }
 
 VERSION_HISTORY = [
+    ("v0.6.54", "Align weekly table headers and key fields, and keep statuses on one line in the list and PNG."),
     ("v0.6.53", "Color-code statuses in the Time Management weekly table and its PNG copy."),
     ("v0.6.52", "Copy the Time Management weekly table to the clipboard as a PNG image."),
     ("v0.6.51", "Add distinct calendar colors, the Others category and a copyable weekly list to Time Management."),
