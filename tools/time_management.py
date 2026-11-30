@@ -523,6 +523,9 @@ div[class*="st-key-tm_add_"] button p{font-size:13px;white-space:nowrap;display:
 .tm-week-list{background:#fff;border:1px solid #d5e1f0;border-radius:10px;padding:12px}
 .tm-list-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;color:#203f69}
 .tm-list-toolbar strong{margin-right:auto}.tm-list-toolbar [role="status"]{font-size:13px;color:#176047}
+.st-key-tm_week_view [data-variant="segmented_control"]{min-height:36px;background:#f5f9ff;border-color:#cbd9ea;color:#071b38}
+.st-key-tm_week_view [data-variant="segmented_control"][aria-checked="true"]{background:#0064ff;border-color:#0064ff;color:#fff}
+.st-key-tm_week_view [data-variant="segmented_control"] p{color:inherit}
 .tm-copy-table{border:1px solid #2463b5;background:#2463b5;color:#fff;border-radius:7px;padding:7px 12px;font:inherit;cursor:pointer}
 .tm-copy-table:hover{background:#174a8d}.tm-copy-table:focus-visible{outline:2px solid #174a8d;outline-offset:3px}
 .tm-table-scroll{overflow-x:auto}
@@ -800,8 +803,8 @@ def render(store=None):
     st.markdown('<div class="tm-kpis">'+''.join(f'<div class="tm-kpi"><strong>{value}</strong><span>{label}</span></div>' for value,label in cards)+'</div>',unsafe_allow_html=True)
     st.caption("Plan completion covers planned activities, including new items in Others.")
     view_control, filter_control = st.columns([1, 3], vertical_alignment="bottom")
-    view = view_control.radio("Weekly view", ("Calendar", "List"), horizontal=True,
-                              label_visibility="collapsed", key="tm_week_view")
+    view = view_control.segmented_control("View", ("Calendar", "List"), default="Calendar",
+                                          required=True, key="tm_week_view")
     pending_only = filter_control.toggle("Open items only", key="tm_pending_only",
                                          disabled=view == "List")
     visible = [r for r in active_items(plan) if view == "List" or not pending_only or r["status"] != "Completed"]
