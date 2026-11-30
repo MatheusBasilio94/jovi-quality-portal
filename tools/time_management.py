@@ -362,8 +362,13 @@ def weekly_list_html(plan):
         )
         cells = []
         for index, value in enumerate(values):
-            style = f' class="tm-category tm-palette-{lane}"' if index == 1 else ""
-            cells.append(f"<td{style}>{escape(str(value or '—'))}</td>")
+            attributes = ""
+            if index == 1:
+                attributes = f' class="tm-category tm-palette-{lane}"'
+            elif index == 3 and value in STATUSES:
+                status = value.lower().replace(" ", "-")
+                attributes = f' class="tm-status-{status}"'
+            cells.append(f"<td{attributes}>{escape(str(value or '—'))}</td>")
         rows.append("<tr>" + "".join(cells) + "</tr>")
     heading = "".join(f'<th scope="col">{label}</th>' for label in headers)
     return f'<table class="tm-week-table"><thead><tr>{heading}</tr></thead><tbody>{"".join(rows)}</tbody></table>'
@@ -412,8 +417,7 @@ COPY_WEEK_SCRIPT = r"""<script>
         const rows = Array.from(table.rows, row => {
             const cells = Array.from(row.cells, (cell, index) => {
                 const style = getComputedStyle(cell);
-                const bold = cell.tagName === "TH" || cell.classList.contains("tm-category");
-                const font = (bold ? "700" : "400") + " 14px Arial, sans-serif";
+                const font = (Number(style.fontWeight) >= 600 ? "700" : "400") + " 14px Arial, sans-serif";
                 context.font = font;
                 return {
                     width: widths[index], font, color: style.color, background: style.backgroundColor,
@@ -534,6 +538,11 @@ div[class*="st-key-tm_add_"] button p{font-size:13px;white-space:nowrap;display:
 .tm-week-table th{background:#e6effa;white-space:nowrap}
 .tm-week-table td{overflow-wrap:anywhere;max-width:320px;white-space:pre-line}
 .tm-week-table td.tm-category{background:var(--tm-tint);color:var(--tm-ink);font-weight:650}
+.tm-week-table td[class^="tm-status-"]{font-weight:650}
+.tm-week-table td.tm-status-completed{background:#dcf4e5;color:#216043}
+.tm-week-table td.tm-status-pending{background:#fff0d1;color:#754810}
+.tm-week-table td.tm-status-in-progress{background:#e2efff;color:#174d92}
+.tm-week-table td.tm-status-partial{background:#f1e6ff;color:#633794}
 @media(max-width:800px){.tm-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.tm-project-grid{grid-template-columns:1fr}}
 </style>"""
 
