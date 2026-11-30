@@ -371,41 +371,116 @@ def weekly_list_html(plan):
 
 COPY_WEEK_SCRIPT = r"""<script>
 (() => {
-    if (document.documentElement.dataset.tmWeekCopyBound) return;
-    document.documentElement.dataset.tmWeekCopyBound = "true";
+    if (document.documentElement.dataset.tmWeekImageBound) return;
+    document.documentElement.dataset.tmWeekImageBound = "true";
+    let downloadUrl;
+
+    const wrapText = (text, context, width) => {
+        const lines = [];
+        for (const paragraph of text.trim().split(/\r?\n/)) {
+            let line = "";
+            for (const word of paragraph.trim().split(/\s+/)) {
+                const candidate = line ? line + " " + word : word;
+                if (context.measureText(candidate).width <= width) {
+                    line = candidate;
+                    continue;
+                }
+                if (line) lines.push(line);
+                line = "";
+                // A long identifier or URL can exceed an entire column.
+                for (const char of word) {
+                    if (line && context.measureText(line + char).width > width) {
+                        lines.push(line);
+                        line = "";
+                    }
+                    line += char;
+                }
+            }
+            lines.push(line);
+        }
+        return lines;
+    };
+
+    const tablePng = async (table) => {
+        const widths = [110, 140, 230, 110, 100, 230, 230, 230, 110];
+        const padding = 10;
+        const lineHeight = 20;
+        const canvas = document.createElement("canvas");
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error("Canvas unavailable");
+
+        const rows = Array.from(table.rows, row => {
+            const cells = Array.from(row.cells, (cell, index) => {
+                const style = getComputedStyle(cell);
+                const bold = cell.tagName === "TH" || cell.classList.contains("tm-category");
+                const font = (bold ? "700" : "400") + " 14px Arial, sans-serif";
+                context.font = font;
+                return {
+                    width: widths[index], font, color: style.color, background: style.backgroundColor,
+                    lines: wrapText(cell.textContent, context, widths[index] - 2 * padding),
+                };
+            });
+            return {cells, height: 2 * padding + lineHeight * Math.max(...cells.map(cell => cell.lines.length))};
+        });
+        const width = 1 + widths.reduce((total, value) => total + value, 0);
+        const height = 1 + rows.reduce((total, row) => total + row.height, 0);
+        const scale = Math.min(2, 16000 / height, Math.sqrt(24000000 / (width * height)));
+        canvas.width = Math.ceil(width * scale);
+        canvas.height = Math.ceil(height * scale);
+        context.scale(scale, scale);
+        context.fillStyle = "#fff";
+        context.fillRect(0, 0, width, height);
+        context.textBaseline = "middle";
+        context.strokeStyle = "#d5e1f0";
+        let y = 0.5;
+        for (const row of rows) {
+            let x = 0.5;
+            for (const cell of row.cells) {
+                context.fillStyle = cell.background;
+                context.fillRect(x, y, cell.width, row.height);
+                context.strokeRect(x, y, cell.width, row.height);
+                context.fillStyle = cell.color;
+                context.font = cell.font;
+                cell.lines.forEach((line, index) => {
+                    context.fillText(line, x + padding, y + padding + lineHeight * (index + 0.5));
+                });
+                x += cell.width;
+            }
+            y += row.height;
+        }
+        return new Promise((resolve, reject) => canvas.toBlob(
+            blob => blob ? resolve(blob) : reject(new Error("PNG generation failed")), "image/png"
+        ));
+    };
+
     document.addEventListener("click", async event => {
         const button = event.target.closest?.(".tm-copy-table");
-        if (!button) return;
+        if (!button || button.disabled) return;
         const list = button.closest(".tm-week-list");
-        const table = list.querySelector("table");
         const feedback = list.querySelector("[role=status]");
-        const text = Array.from(table.rows, row =>
-            Array.from(row.cells, cell => cell.textContent.replace(/\s+/g, " ").trim()).join("\t")
-        ).join("\n");
-        const formatted = table.cloneNode(true);
-        formatted.style.cssText = "border-collapse:collapse;font:13px Arial,sans-serif";
-        for (const cell of formatted.querySelectorAll("th, td")) {
-            cell.style.cssText = "padding:6px 8px;text-align:left;vertical-align:top;border:1px solid #c6d3e2";
-            if (cell.tagName === "TH") cell.style.backgroundColor = "#e6effa";
+        if (downloadUrl) {
+            URL.revokeObjectURL(downloadUrl);
+            downloadUrl = undefined;
         }
+        button.disabled = true;
+        feedback.textContent = "Preparing image…";
+        const image = tablePng(list.querySelector("table"));
         try {
-            await navigator.clipboard.write([new ClipboardItem({
-                "text/html": new Blob([formatted.outerHTML], {type: "text/html"}),
-                "text/plain": new Blob([text], {type: "text/plain"}),
-            })]);
-            feedback.textContent = "Weekly table copied.";
+            await navigator.clipboard.write([new ClipboardItem({"image/png": image})]);
+            feedback.textContent = "Weekly table copied as an image.";
         } catch {
-            const selection = window.getSelection();
-            const range = document.createRange();
-            range.selectNode(table);
-            selection.removeAllRanges();
-            selection.addRange(range);
-            let copied = false;
-            try { copied = document.execCommand("copy"); } catch {}
-            feedback.textContent = copied
-                ? "Weekly table copied."
-                : "Table selected. Press Ctrl+C or Cmd+C to copy.";
-            if (copied) selection.removeAllRanges();
+            try {
+                const download = document.createElement("a");
+                downloadUrl = URL.createObjectURL(await image);
+                download.href = downloadUrl;
+                download.download = "weekly-activity-table.png";
+                download.textContent = "Download PNG";
+                feedback.replaceChildren("Clipboard unavailable. ", download);
+            } catch {
+                feedback.textContent = "Couldn't generate the weekly table image. Try again.";
+            }
+        } finally {
+            button.disabled = false;
         }
     });
 })();
@@ -420,7 +495,7 @@ def _weekly_list(plan):
     st.html(
         '<div class="tm-week-list"><div class="tm-list-toolbar">'
         '<strong>All items for the selected week</strong>'
-        '<button type="button" class="tm-copy-table">Copy weekly table</button>'
+        '<button type="button" class="tm-copy-table">Copy weekly table as image</button>'
         '<span role="status"></span></div><div class="tm-table-scroll">'
         + weekly_list_html(plan) + '</div></div>',
     )
