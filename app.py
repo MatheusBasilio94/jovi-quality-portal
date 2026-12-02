@@ -8245,14 +8245,16 @@ def calculate_assembly_smt_duty_kpi(start_date: date, end_date: date, *, model=N
 
 def assembly_input_bounds(input_paths: list[Path]) -> tuple[date, date]:
     signatures = tuple(path_signature(path) for path in input_paths)
-    return assembly_input_bounds_cached(signatures)
+    return assembly_input_bounds_cached(signatures, assembly_kpi_v2.ASSEMBLY_KPI_RULE_VERSION)
 
 
 @st.cache_data(show_spinner=False)
 def assembly_input_bounds_cached(
     input_signatures: tuple[tuple[str, int, int], ...],
+    rule_version: str = assembly_kpi_v2.ASSEMBLY_KPI_RULE_VERSION,
 ) -> tuple[date, date]:
     """Avoid reopening every daily input file just to populate the date filter."""
+    _ = rule_version  # Regional date fixes also invalidate cached date-filter bounds.
     starts = []
     for signature in input_signatures:
         input_path = Path(signature[0])
