@@ -5,7 +5,7 @@ import re
 import pandas as pd
 
 
-MES_INPUT_DATE_RULE_VERSION = "daily-source-date-2026-12-02.1"
+MES_INPUT_DATE_RULE_VERSION = "daily-source-date-2026-12-02.2"
 
 
 def summary_period_dates(begin: pd.Series, end: pd.Series, filename: str):
@@ -31,23 +31,17 @@ def summary_period_dates(begin: pd.Series, end: pd.Series, filename: str):
     mdy = mdy.mask(first.gt(12))
     match = re.search(r"(?<![A-Za-z0-9])((?:19|20)\d{6})(?!\d)", Path(filename).name)
     source_date = pd.to_datetime(match[1], format="%Y%m%d", errors="coerce") if match else pd.NaT
-    if match and pd.isna(source_date):
-        raise ValueError(f"{filename}: invalid YYYYMMDD date in the daily input filename.")
+    # The filename is only a hint. Historical names can describe an export
+    # date rather than the reporting date and must never override the cells.
+    dmy_only = first.gt(12).any()
+    mdy_only = second.gt(12).any()
+    if dmy_only and mdy_only:
+        raise ValueError(f"{filename}: mixed regional date formats in BeginDate/EndDate. Use ISO dates.")
+    parsed = explicit.where(year_first, mdy if mdy_only else dmy)
     if pd.notna(source_date):
-        parsed = explicit.copy()
-        parsed.loc[~year_first] = dmy.where(dmy.dt.normalize().eq(source_date), mdy)
-        mismatch = parsed.isna() | parsed.dt.normalize().ne(source_date)
-        if mismatch.any():
-            raise ValueError(
-                f"{filename}: BeginDate/EndDate do not match the daily source date "
-                f"{source_date:%Y-%m-%d}. Check the MES query dates and filename. No input was imported."
-            )
-    else:
-        dmy_only = first.gt(12).any()
-        mdy_only = second.gt(12).any()
-        if dmy_only and mdy_only:
-            raise ValueError(f"{filename}: mixed regional date formats in BeginDate/EndDate. Use ISO dates or a YYYYMMDD daily filename.")
-        parsed = explicit.where(year_first, mdy if mdy_only else dmy)
+        ambiguous = ~year_first & first.between(1, 12) & second.between(1, 12)
+        parsed.loc[ambiguous & dmy.dt.normalize().eq(source_date)] = dmy
+        parsed.loc[ambiguous & mdy.dt.normalize().eq(source_date)] = mdy
     size = len(begin)
     starts, ends = parsed.iloc[:size].copy(), parsed.iloc[size:].copy()
     starts.index, ends.index = begin.index, end.index

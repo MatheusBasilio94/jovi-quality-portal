@@ -26,7 +26,7 @@ from tools.mes_input_dates import summary_period_dates, MES_INPUT_DATE_RULE_VERS
 
 
 TOOL_VERSION = "v2.0.1"
-SMT_FAILURE_RULE_VERSION = "mes-fpy-authoritative-entry-date-2026-12-02.3"
+SMT_FAILURE_RULE_VERSION = "mes-fpy-authoritative-entry-date-2026-12-02.4"
 SMT_TREND_POLICY_VERSION = 2
 PROJECT_DIR = Path(__file__).resolve().parents[1]
 SMT_STORE_DIR = PROJECT_DIR / "data_store" / "smt"
@@ -294,7 +294,7 @@ def read_summary_input_bytes(data: bytes, filename: str) -> tuple[pd.DataFrame, 
 
 @st.cache_data(show_spinner=False)
 def read_input_path_cached(path_text: str, file_size: int, modified_ns: int):
-    _ = MES_INPUT_DATE_RULE_VERSION
+    _ = MES_INPUT_DATE_RULE_VERSION  # Re-read legacy files using cell dates, not export dates.
     path = Path(path_text)
     return read_summary_input_bytes(path.read_bytes(), path.name)
 
