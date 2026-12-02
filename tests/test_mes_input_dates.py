@@ -43,10 +43,30 @@ def test_filename_disambiguates_without_hardcoding_december(filename, raw, expec
     assert dates.iloc[0] == pd.Timestamp(expected)
 
 
-@pytest.mark.parametrize("raw", ["2026-11-30", "11/30/2026", "13/1/2026", "invalid"])
-def test_daily_filename_conflicts_are_rejected_before_import(raw):
-    with pytest.raises(ValueError, match="do not match"):
-        read_summary_input_bytes(workbook(raw), "20261201 - Input.xlsx")
+@pytest.mark.parametrize("raw,expected", [
+    ("2026-10-13", "2026-10-13"), (pd.Timestamp("2026-10-13"), "2026-10-13"),
+    ("13/10/2026", "2026-10-13"), ("10/13/2026", "2026-10-13"),
+    ("03/10/2026", "2026-10-03"),
+])
+def test_historical_export_filename_does_not_override_reporting_cells(raw, expected):
+    name = "input_e290b6f9a3d1_Assembly - FPY Input - 20261014.xlsx"
+    data = workbook(raw)
+    model, _, audit = read_summary_input_bytes(data, name)
+    source = BytesIO(data)
+    source.name = name
+    assembly = read_daily_input(source)
+    assert model.BeginDate.tolist() == assembly.Date.tolist() == [pd.Timestamp(expected)]
+    assert model.Input.sum() == assembly.Input.sum() == 2522
+
+
+def test_invalid_cell_dates_still_fail_validation():
+    with pytest.raises(RuntimeError, match="invalid rows"):
+        read_summary_input_bytes(workbook("invalid"), "20261201 - Input.xlsx")
+
+
+def test_invalid_date_in_filename_does_not_block_valid_excel_cells():
+    begin, end = summary_period_dates(pd.Series(["2026-10-13"]), pd.Series(["2026-10-13"]), "20261301 - Input.xls")
+    assert begin.iloc[0] == end.iloc[0] == pd.Timestamp("2026-10-13")
 
 
 def test_legacy_regional_and_iso_dates_keep_their_meaning_and_index():
