@@ -22,10 +22,11 @@ from tools.supabase_store import (
 )
 from tools.trend_rules import requested_trend_grain
 from tools.smt_fpy_sources import read_detail, validate_pair, active_pairs
+from tools.mes_input_dates import summary_period_dates, MES_INPUT_DATE_RULE_VERSION
 
 
 TOOL_VERSION = "v2.0.1"
-SMT_FAILURE_RULE_VERSION = "mes-fpy-authoritative-entry-date-2026-09-28.2"
+SMT_FAILURE_RULE_VERSION = "mes-fpy-authoritative-entry-date-2026-12-02.3"
 SMT_TREND_POLICY_VERSION = 2
 PROJECT_DIR = Path(__file__).resolve().parents[1]
 SMT_STORE_DIR = PROJECT_DIR / "data_store" / "smt"
@@ -211,8 +212,9 @@ def _standardize_input_sheet(frame: pd.DataFrame, source_file: str, sheet_type: 
     result["Model"] = frame[model_column].map(normalize_model)
     result["Input"] = parse_number_series(frame[input_column])
     result["BadMachine"] = parse_number_series(frame[bad_column])
-    result["BeginDate"] = parse_date_series(frame[begin_column])
-    raw_end = parse_date_series(frame[end_column])
+    result["BeginDate"], raw_end = summary_period_dates(
+        frame[begin_column], frame[end_column], source_file
+    )
     # MES summary EndDate includes the final reporting day.
     result["EndDateExclusive"] = raw_end + pd.Timedelta(days=1)
     result["Line"] = frame[line_column].map(clean_text) if line_column else ""
@@ -272,6 +274,8 @@ def read_summary_input_bytes(data: bytes, filename: str) -> tuple[pd.DataFrame, 
     org_bad = int(org["BadMachine"].sum())
     audit = {
         "SourceFile": filename,
+        "PeriodStart": model["BeginDate"].min().date().isoformat(),
+        "PeriodEnd": (model["EndDateExclusive"].max() - pd.Timedelta(days=1)).date().isoformat(),
         "ModelRows": model_audit["valid_rows"],
         "OrgRows": org_audit["valid_rows"],
         "Input": model_input,
@@ -290,6 +294,7 @@ def read_summary_input_bytes(data: bytes, filename: str) -> tuple[pd.DataFrame, 
 
 @st.cache_data(show_spinner=False)
 def read_input_path_cached(path_text: str, file_size: int, modified_ns: int):
+    _ = MES_INPUT_DATE_RULE_VERSION
     path = Path(path_text)
     return read_summary_input_bytes(path.read_bytes(), path.name)
 
@@ -1302,6 +1307,8 @@ def _upload_section(color: str) -> None:
                 _, _, audit = read_summary_input_bytes(uploaded.getvalue(), uploaded.name)
                 result = persist_smt_source(uploaded, "input")
                 result["OrgExcessInput"] = audit["OrgExcessInput"]
+                result["PeriodStart"] = audit["PeriodStart"]
+                result["PeriodEnd"] = audit["PeriodEnd"]
                 results.append(result)
             if uploaded_defect:
                 read_detail(uploaded_defect.getvalue(), uploaded_defect.name)

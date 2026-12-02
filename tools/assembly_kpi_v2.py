@@ -8,10 +8,12 @@ from typing import Iterable
 
 import pandas as pd
 
+from tools.mes_input_dates import summary_period_dates
+
 
 # Bump whenever a validated Assembly classification or responsibility rule
 # changes.  It is part of the dashboard cache key in app.py.
-ASSEMBLY_KPI_RULE_VERSION = "mes-operation-map-2026-10-14.1"
+ASSEMBLY_KPI_RULE_VERSION = "mes-operation-map-2026-12-02.2"
 
 
 FUNCTIONAL_OPERATIONS = (
@@ -137,8 +139,9 @@ def read_daily_input(source, source_order: int = 0) -> pd.DataFrame:
     result = pd.DataFrame(index=frame.index)
     result["Model"] = _text(frame["model"])
     result["Input"] = _number(frame["Input"])
-    result["Date"] = _datetime(frame["BeginDate"], normalize=True)
-    result["EndDate"] = _datetime(frame["EndDate"], normalize=True)
+    result["Date"], result["EndDate"] = summary_period_dates(
+        frame["BeginDate"], frame["EndDate"], _source_name(source)
+    )
     result["SourceFile"] = _source_name(source)
     result["SourceOrder"] = int(source_order)
     invalid = result["Model"].eq("") | result["Input"].isna() | result["Input"].lt(0) | result["Date"].isna()
