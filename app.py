@@ -56,14 +56,14 @@ from tools.inspection_store import (
 )
 
 
-APP_VERSION = "v0.6.55"
+APP_VERSION = "v0.6.56"
 
 
 @st.cache_resource(show_spinner=False)
 def _display_release_modules(release):
     """Refresh display adapters once, without rereading source data on interactions."""
     import sys
-    names = ['tools.br_datetime', 'tools.bom_comparison_assy_tool', 'tools.bom_comparison_tool',
+    names = ['tools.mes_input_dates', 'tools.assembly_kpi_v2', 'tools.br_datetime', 'tools.bom_comparison_assy_tool', 'tools.bom_comparison_tool',
              'tools.defect_actions_ui', 'tools.development_assessment_ui', 'tools.development_hub',
              'tools.home_model_performance', 'tools.kpi_slide', 'tools.portal_notifications',
              'tools.portal_users', 'tools.production_preparation_ui', 'tools.quality_notifications',
@@ -141,6 +141,7 @@ MODULES = {
 }
 
 VERSION_HISTORY = [
+    ("v0.6.56", "Resolve regional MES input dates against the daily source filename in SMT and Assembly, reprocess stored inputs and show imported periods."),
     ("v0.6.55", "Center weekly table status text horizontally and align all cells vertically in the list and PNG."),
     ("v0.6.54", "Align weekly table headers and key fields, and keep statuses on one line in the list and PNG."),
     ("v0.6.53", "Color-code statuses in the Time Management weekly table and its PNG copy."),
