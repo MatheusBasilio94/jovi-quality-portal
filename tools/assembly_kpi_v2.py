@@ -13,7 +13,7 @@ from tools.mes_input_dates import summary_period_dates
 
 # Bump whenever a validated Assembly classification or responsibility rule
 # changes.  It is part of the dashboard cache key in app.py.
-ASSEMBLY_KPI_RULE_VERSION = "mes-operation-map-2026-12-02.3"
+ASSEMBLY_KPI_RULE_VERSION = "mes-operation-map-2026-12-03.1"
 
 
 FUNCTIONAL_OPERATIONS = (
@@ -26,6 +26,7 @@ FUNCTIONAL_OPERATIONS = (
     "Camera",
     "Camera17",
     "Camera_4",
+    "Camera_5",
     "Camera-auxiliary-tester",
     "CCT_sensor_Calibration",
     "Current",
