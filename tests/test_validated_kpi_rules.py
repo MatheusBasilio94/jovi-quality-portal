@@ -28,6 +28,30 @@ from tools import assembly_kpi_v2, smt_quality_dashboard
 
 
 class AssemblyValidatedRulesTest(unittest.TestCase):
+    def test_camera_5_is_functional_and_enters_mando_and_pass_rate(self):
+        events = []
+        for number in range(12):
+            events.append({
+                "PCB": f"TEST-{number}", "model": "M1",
+                "BadMachEntryTime": "2026-11-30 08:00",
+                "TestTime": "2026-11-30 08:00",
+                "TestOperation": "Camera_4" if number < 9 else "Camera_5" if number < 11 else "Unknown_station",
+                "Fault Phenomenon": "RearNear_SFR1 NG",
+                "DutyType": "Dayshift assembly group mando",
+            })
+        source = BytesIO()
+        with pd.ExcelWriter(source, engine="openpyxl") as writer:
+            pd.DataFrame(events).to_excel(writer, sheet_name="Detail", index=False)
+        defects = assembly_kpi_v2.read_fpy_defects(source.getvalue())
+        enriched = assembly_kpi_v2.enrich_responsibility(defects, None)
+        inputs = pd.DataFrame([{"Date": pd.Timestamp("2026-11-30"), "Model": "M1", "Input": 100}])
+        result = assembly_kpi_v2.calculate_from_prepared(inputs, enriched, "2026-11-30", "2026-12-01")
+        self.assertEqual(result["functional_pcbs"], 11)
+        self.assertEqual(result["function_mando_pcbs"], 11)
+        self.assertAlmostEqual(result["function_pass_rate"], 0.89)
+        self.assertEqual(len(result["unclassified"]), 1)
+        self.assertEqual(result["unclassified"].iloc[0]["Operation"], "Unknown_station")
+
     def write_book(self, path: Path, sheet: str, frame: pd.DataFrame) -> None:
         with pd.ExcelWriter(path, engine="openpyxl") as writer:
             frame.to_excel(writer, sheet_name=sheet, index=False)
