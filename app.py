@@ -56,7 +56,7 @@ from tools.inspection_store import (
 )
 
 
-APP_VERSION = "v0.6.57"
+APP_VERSION = "v0.6.58"
 
 
 @st.cache_resource(show_spinner=False)
@@ -141,6 +141,7 @@ MODULES = {
 }
 
 VERSION_HISTORY = [
+    ("v0.6.58", "Classify Assembly Camera_5 as functional, including RearNear SFR failures, and refresh prepared KPI data."),
     ("v0.6.57", "Restore historical Assembly input compatibility: preserve reporting dates inside Excel and use filenames only to disambiguate regional dates. No source files are changed."),
     ("v0.6.56", "Resolve regional MES input dates against the daily source filename in SMT and Assembly, reprocess stored inputs and show imported periods."),
     ("v0.6.55", "Center weekly table status text horizontally and align all cells vertically in the list and PNG."),
