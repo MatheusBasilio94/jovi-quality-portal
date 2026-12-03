@@ -56,7 +56,7 @@ from tools.inspection_store import (
 )
 
 
-APP_VERSION = "v0.6.58"
+APP_VERSION = "v0.6.59"
 
 
 @st.cache_resource(show_spinner=False)
@@ -141,6 +141,7 @@ MODULES = {
 }
 
 VERSION_HISTORY = [
+    ("v0.6.59", "Resolve reviewed Assembly classification gaps by station, symptom and repair evidence; show pending or excluded FPY scope."),
     ("v0.6.58", "Classify Assembly Camera_5 as functional, including RearNear SFR failures, and refresh prepared KPI data."),
     ("v0.6.57", "Restore historical Assembly input compatibility: preserve reporting dates inside Excel and use filenames only to disambiguate regional dates. No source files are changed."),
     ("v0.6.56", "Resolve regional MES input dates against the daily source filename in SMT and Assembly, reprocess stored inputs and show imported periods."),
@@ -6128,13 +6129,8 @@ def smart_report_assembly_data(start_date: date, end_date: date) -> tuple[list[d
     except Exception as exc:
         return [], 0, 0, str(exc)
     confirmed = metrics["defects"].copy()
-    confirmed["FailureType"] = confirmed["FailureType"].map(
-        {
-            "Funcional": "Functional Failure",
-            "Aparência": "Appearance Failure",
-            "Fora do escopo": "Unclassified",
-        }
-    ).fillna("Unclassified")
+    confirmed = confirmed[confirmed["FPYScope"].eq("In scope")].copy()
+    confirmed["FailureType"] = confirmed["FailureType"].map(assembly_kpi_v2.DISPLAY_FAILURE_TYPES).fillna("Unclassified")
     produced = int(metrics["produced"])
     frequency = smart_report_defect_key(confirmed).value_counts()
     repeated = int((frequency > 1).sum())
@@ -10366,19 +10362,6 @@ def _build_assembly_dashboard_view(
     production_detail = analysis["production_detail"].copy()
     operation_column = "TestOperation"
     duty_column = rules["mando_column"]
-    functional_operations = {
-        str(value).strip()
-        for value in rules.get("assembly_functional_operations", [])
-        if str(value).strip()
-    }
-    appearance_operations = {
-        str(value).strip()
-        for value in rules.get("assembly_appearance_operations", [])
-        if str(value).strip()
-    }
-    raw["FailureType"] = "Unclassified"
-    raw.loc[raw[operation_column].isin(functional_operations), "FailureType"] = "Functional Failure"
-    raw.loc[raw[operation_column].isin(appearance_operations), "FailureType"] = "Appearance Failure"
     raw["DutyCategory"] = raw[duty_column].map(_assembly_duty_category)
 
     if model != "All":
@@ -10394,8 +10377,9 @@ def _build_assembly_dashboard_view(
     raw["_DefectKey"] = _dashboard_defect_key(raw)
     confirmed = raw[raw["ConfirmedDefect"].fillna(False).astype(bool)].copy()
     rejudge = raw[raw["IsRejudgeOK"].fillna(False).astype(bool)].copy()
-    functional = confirmed[confirmed["FailureType"].eq("Functional Failure")].copy()
-    appearance = confirmed[confirmed["FailureType"].eq("Appearance Failure")].copy()
+    eligible = confirmed[confirmed["FPYScope"].eq("In scope")]
+    functional = eligible[eligible["FailureType"].eq("Functional Failure")].copy()
+    appearance = eligible[eligible["FailureType"].eq("Appearance Failure")].copy()
     functional_mando = confirmed[
         confirmed.get("IsFunctionMando", False).fillna(False).astype(bool)
     ].copy()
@@ -10407,7 +10391,7 @@ def _build_assembly_dashboard_view(
     def unique_count(frame) -> int:
         return int(frame["_DefectKey"].nunique()) if not frame.empty else 0
 
-    confirmed_pcbs = unique_count(confirmed)
+    confirmed_pcbs = unique_count(eligible)
     functional_pcbs = unique_count(functional)
     appearance_pcbs = unique_count(appearance)
     mando_pcbs = unique_count(functional_mando)
@@ -10438,7 +10422,7 @@ def _build_assembly_dashboard_view(
 
     trend = production_trend.copy()
     for frame, column in [
-        (confirmed, "ConfirmedPCBs"),
+        (eligible, "ConfirmedPCBs"),
         (functional, "FunctionalPCBs"),
         (appearance, "AppearancePCBs"),
         (functional_mando, "MandoPCBs"),
@@ -10500,7 +10484,7 @@ def _build_assembly_dashboard_view(
         else pd.DataFrame(columns=["Model", "Input"])
     )
     defects_by_model = (
-        confirmed.groupby("Model", as_index=False).agg(NGPCBs=("_DefectKey", "nunique"))
+        eligible.groupby("Model", as_index=False).agg(NGPCBs=("_DefectKey", "nunique"))
         if not confirmed.empty
         else pd.DataFrame(columns=["Model", "NGPCBs"])
     )
@@ -10614,9 +10598,7 @@ def _build_assembly_dashboard_view(
         "priority": priority,
         "classification_rate": float(classification_rate),
         "unclassified_operations": sorted(
-            set(raw[operation_column].dropna().astype(str))
-            - functional_operations
-            - appearance_operations
+            set(raw.loc[raw["FailureType"].eq("Unclassified"), operation_column].dropna().astype(str))
         ),
         "exceptions": exceptions,
     }
@@ -10634,6 +10616,7 @@ def _assembly_analysis_from_metrics(metrics: dict, start_date: date, end_date: d
     rules["date_end"] = end_date.isoformat()
     raw = metrics["defects"].copy()
     raw["TestOperation"] = raw["Operation"]
+    raw["FailureType"] = raw["FailureType"].map(assembly_kpi_v2.DISPLAY_FAILURE_TYPES).fillna("Unclassified")
     raw["DutyType"] = raw["FinalDutyType"]
     raw["ConfirmedDefect"] = True
     raw["IsRejudgeOK"] = False
@@ -11351,19 +11334,10 @@ def assembly_quality_dashboard_v2(color: str) -> None:
     analysis_seconds = perf_counter() - analysis_started
 
     raw = analysis["raw"].copy()
-    raw["FailureType"] = "Unclassified"
-    raw.loc[
-        raw["TestOperation"].isin(rules.get("assembly_functional_operations", [])),
-        "FailureType",
-    ] = "Functional Failure"
-    raw.loc[
-        raw["TestOperation"].isin(rules.get("assembly_appearance_operations", [])),
-        "FailureType",
-    ] = "Appearance Failure"
     raw["DutyCategory"] = raw[rules["mando_column"]].map(_assembly_duty_category)
     model_options = ["All", *sorted(set(analysis["production_detail"]["Model"].dropna().astype(str)))]
     station_options = ["All", *sorted(set(raw["TestOperation"].dropna().astype(str)))]
-    failure_options = ["All", "Functional Failure", "Appearance Failure", "Unclassified"]
+    failure_options = ["All", *assembly_kpi_v2.DISPLAY_FAILURE_TYPES.values()]
     duty_options = ["All", *sorted(set(raw["DutyCategory"].dropna().astype(str)))]
     with filter_panel:
         filter_columns = st.columns(4)
@@ -11396,7 +11370,7 @@ def assembly_quality_dashboard_v2(color: str) -> None:
         smt_kpi_card("Assembly input", fmt_int(view["produced"]), "Units in the selected scope", color)
     with cards[1]:
         smt_kpi_card(
-            "Confirmed defect PCBs",
+            "FPY defect PCBs",
             fmt_int(view["confirmed_pcbs"]),
             (
                 f"Overall PPM {fmt_ppm(view['overall_ppm'])}"
@@ -11420,6 +11394,7 @@ def assembly_quality_dashboard_v2(color: str) -> None:
             color,
         )
 
+    st.caption("The breakdown keeps all recorded findings visible. FPY cards exclude pending scope, process deviations, MES issues and non-product NGs. See FPYScope in matching PCB details.")
     breakdown_heading, breakdown_action = st.columns([5, 1])
     with breakdown_heading:
         st.markdown("### Defect breakdown")
@@ -11438,11 +11413,11 @@ def assembly_quality_dashboard_v2(color: str) -> None:
         st.markdown("### Matching PCB details")
         unique_boards = breakdown_detail["_DefectKey"].nunique() if not breakdown_detail.empty else 0
         st.caption(
-            f"{fmt_int(unique_boards)} unique NG PCBs · {fmt_int(len(breakdown_detail))} confirmed records "
+            f"{fmt_int(unique_boards)} unique NG PCBs · {fmt_int(len(breakdown_detail))} records "
             "match the selected breakdown categories."
         )
         detail_columns = [
-            "PCB", "Model", "DefectDate", "TestOperation", "FailureType", "Phenomenon",
+            "PCB", "Model", "DefectDate", "TestOperation", "FailureType", "FPYScope", "Phenomenon",
             "FaultReason", "BadMachLocation", "RepairRemark", "DutyType", "ItemCode",
         ]
         details = breakdown_detail[

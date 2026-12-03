@@ -13,11 +13,13 @@ from tools.mes_input_dates import summary_period_dates
 
 # Bump whenever a validated Assembly classification or responsibility rule
 # changes.  It is part of the dashboard cache key in app.py.
-ASSEMBLY_KPI_RULE_VERSION = "mes-operation-map-2026-12-03.1"
+ASSEMBLY_KPI_RULE_VERSION = "mes-operation-map-2026-12-03.3"
 
 
 FUNCTIONAL_OPERATIONS = (
     "Antenna_Non_Signaling_2",
+    "Antenna_Non_Signaling",
+    "Antenna-Testing",
     "Audio-Testing",
     "Audio_Testing_4",
     "Auto-MMI-Testing1",
@@ -27,11 +29,14 @@ FUNCTIONAL_OPERATIONS = (
     "Camera17",
     "Camera_4",
     "Camera_5",
+    "Camera_6",
+    "Camera-Calibration",
     "Camera-auxiliary-tester",
     "CCT_sensor_Calibration",
     "Current",
     "Function-test-station1",
     "MMI_auxiliary_test_bit",
+    "Motor_CalTest_Station",
     "Order-Linking",
     "Photosensor_calibration_Dark",
     "Photosensor_test_Dark",
@@ -46,6 +51,8 @@ FUNCTIONAL_OPERATIONS = (
 
 APPEARANCE_OPERATIONS = (
     "Appearance-QC",
+    "Appearance-Sorting",
+    "Assembly_semi-finished_product_appearance_testing",
     "Assembly seal test Station",
     "Assembly-collection(5)",
     "Assembly_seal_test_Station_1",
@@ -282,6 +289,85 @@ def event_key(frame: pd.DataFrame) -> pd.Series:
     return key.str[1:]
 
 
+
+DISPLAY_FAILURE_TYPES = {
+    "Funcional": "Functional Failure",
+    "Aparência": "Appearance Failure",
+    "Fora do escopo": "Unclassified",
+    "Review pending": "Review pending",
+    "Process deviation": "Process deviation",
+    "MES issue": "MES issue",
+    "Non-product NG": "Non-product NG",
+}
+
+MIXED_QC_FUNCTIONAL = frozenset({
+    "big current test fail", "black screen", "can't charge", "can't power on",
+    "crash & restart", "fingerprint test ng", "tw no function",
+    "typec_backincheck fail", "volume + key test fail", "volume - key test fail",
+})
+MIXED_QC_APPEARANCE = frozenset({
+    "lcm display horizontal line", "lcm inside with fiber",
+    "screen with black block", "screen with black dot",
+})
+CAMERA_QC_APPEARANCE = frozenset({
+    "frontmain_dark_dp_r_maxparticlepixels ng", "frontwhiteboard_blemish_gauss ng",
+    "rearwhiteboard_blemish_gauss ng",
+})
+COLLECTION_OPERATIONS = frozenset({
+    "assemble_battery_cover_collection_station",
+    "assembly-collection(1)", "assembly-collection(2)", "assembly-collection(4)",
+})
+
+
+def apply_reviewed_failure_rules(result: pd.DataFrame) -> None:
+    """Classify reviewed symptom/station combinations after repair enrichment."""
+    norm = lambda col: _norm(result[col]).str.replace(r"\s+", " ", regex=True)
+    op, symptom, reason, remark = map(norm, ("Operation", "Phenomenon", "FaultReason", "RepairRemark"))
+    collection = op.isin(COLLECTION_OPERATIONS) & symptom.eq("did not pass collection station")
+    mixed = op.eq("functional-qc-appearance")
+    camera = op.eq("camera-function-qc-appearance")
+    aging = op.isin({_normalize_literal(value) for value in EXCLUDED_OPERATIONS})
+    oqc = op.eq("oqc-functional-sample")
+    result["FPYScope"] = "In scope"
+    result.loc[mixed | camera | collection | aging | oqc, "FailureType"] = "Review pending"
+
+    collection_functional = collection & (
+        (reason.eq("battery bodyopen circuit") & remark.isin({"btb battery disconected", "btb battery disconnected"}))
+        | (reason.eq("main boardmainboard pcba to be repaired") & remark.eq("power key damaged"))
+        | (reason.eq("j3300broken cause open circuit") & remark.eq("j3300 damaged"))
+    )
+    collection_appearance = collection & reason.eq("lcmmaterial itself ng") & remark.isin({
+        "lcm display with line", "screen with black block",
+    })
+    result.loc[
+        (mixed & symptom.isin(MIXED_QC_FUNCTIONAL)) | collection_functional
+        | (op.eq("assembly batch function fail station") & symptom.eq("coaxial cable clamped")),
+        "FailureType",
+    ] = "Funcional"
+    result.loc[
+        (mixed & symptom.isin(MIXED_QC_APPEARANCE)) | collection_appearance
+        | (camera & symptom.isin(CAMERA_QC_APPEARANCE)) | (oqc & symptom.eq("screen light leakage")),
+        "FailureType",
+    ] = "Aparência"
+
+    deviation = op.eq("assembly semi-finished appearance defective traceability position") & symptom.eq(
+        "semi-finished product dispensing timeliness timeout"
+    )
+    mes = collection & remark.eq("mes routine issue")
+    false_ng = (
+        (op.eq("pressure-testing") & symptom.eq("boot error") & reason.eq("main boardok device send to repair"))
+        | (op.eq("rework-checking") & reason.eq("false failtest station abnormal cause ok device send to repair")
+           & remark.eq("test usb cable false fail"))
+    )
+    result.loc[deviation, "FailureType"] = "Process deviation"
+    result.loc[mes, "FailureType"] = "MES issue"
+    result.loc[false_ng, "FailureType"] = "Non-product NG"
+    result.loc[deviation | mes | false_ng, "FPYScope"] = "Excluded: process / MES / false NG"
+    result.loc[result["FailureType"].eq("Review pending"), "FPYScope"] = "Pending: defect evidence"
+    result.loc[aging, "FPYScope"] = "Pending: Aging scope"
+    result.loc[oqc, "FPYScope"] = "Pending: OQC scope"
+
+
 def enrich_responsibility(defects: pd.DataFrame, repair: pd.DataFrame | None) -> pd.DataFrame:
     result = defects.copy()
     if repair is None or repair.empty:
@@ -306,7 +392,9 @@ def enrich_responsibility(defects: pd.DataFrame, repair: pd.DataFrame | None) ->
     complete = result["RepairMatched"] & ~result["ResponsibilityPending"]
     result["FinalDutyType"] = result["FPYDutyType"]
     result.loc[complete, "FinalDutyType"] = result.loc[complete, "RepairDutyType"]
+    apply_reviewed_failure_rules(result)
     duty_norm = _norm(result["FinalDutyType"])
+    in_scope = result["FPYScope"].eq("In scope")
     result["IsFunctionMando"] = (
         result["FailureType"].eq("Funcional")
         & ~result["ResponsibilityPending"]
@@ -314,7 +402,8 @@ def enrich_responsibility(defects: pd.DataFrame, repair: pd.DataFrame | None) ->
         & ~duty_norm.str.startswith("smt")
     )
     result["IsSMTDuty"] = (
-        ~result["ResponsibilityPending"]
+        in_scope
+        & ~result["ResponsibilityPending"]
         & duty_norm.isin({_normalize_literal(value) for value in SMT_DUTY_TYPES})
     )
     return result
@@ -335,6 +424,7 @@ def calculate_from_prepared(inputs: pd.DataFrame, defects: pd.DataFrame, start_d
     end = pd.Timestamp(end_date).normalize()
     selected_input = inputs[inputs["Date"].between(start, end)].copy()
     selected_defects = defects[defects["DefectDate"].between(start, end)].copy()
+    eligible_defects = selected_defects[selected_defects["FPYScope"].eq("In scope")] if "FPYScope" in selected_defects else selected_defects
     if selected_input.empty:
         raise RuntimeError("Nenhum input diário foi encontrado no período selecionado.")
     input_daily = selected_input.groupby("Date", as_index=False)["Input"].sum()
@@ -345,7 +435,7 @@ def calculate_from_prepared(inputs: pd.DataFrame, defects: pd.DataFrame, start_d
 
     rows = []
     for row in input_daily.itertuples(index=False):
-        day_defects = selected_defects[selected_defects["DefectDate"].eq(row.Date)]
+        day_defects = eligible_defects[eligible_defects["DefectDate"].eq(row.Date)]
         functional = day_defects[day_defects["FailureType"].eq("Funcional")]
         appearance = day_defects[day_defects["FailureType"].eq("Aparência")]
         classified = day_defects[day_defects["FailureType"].isin(["Funcional", "Aparência"])]
@@ -384,13 +474,13 @@ def calculate_from_prepared(inputs: pd.DataFrame, defects: pd.DataFrame, start_d
         )
     daily = pd.DataFrame(rows)
     produced = int(input_daily["Input"].sum())
-    functional = selected_defects[selected_defects["FailureType"].eq("Funcional")]
-    appearance = selected_defects[selected_defects["FailureType"].eq("Aparência")]
-    classified = selected_defects[selected_defects["FailureType"].isin(["Funcional", "Aparência"])]
-    mando = selected_defects[selected_defects["IsFunctionMando"]]
-    smt_duty = selected_defects[selected_defects["IsSMTDuty"]]
-    pending = selected_defects[
-        selected_defects["ResponsibilityPending"] & selected_defects["FailureType"].eq("Funcional")
+    functional = eligible_defects[eligible_defects["FailureType"].eq("Funcional")]
+    appearance = eligible_defects[eligible_defects["FailureType"].eq("Aparência")]
+    classified = eligible_defects[eligible_defects["FailureType"].isin(["Funcional", "Aparência"])]
+    mando = eligible_defects[eligible_defects["IsFunctionMando"]]
+    smt_duty = eligible_defects[eligible_defects["IsSMTDuty"]]
+    pending = eligible_defects[
+        eligible_defects["ResponsibilityPending"] & eligible_defects["FailureType"].eq("Funcional")
     ]
     counts = {
         "functional": pcb_count(functional),
@@ -424,7 +514,7 @@ def calculate_from_prepared(inputs: pd.DataFrame, defects: pd.DataFrame, start_d
         "daily": daily,
         "defects": selected_defects,
         "inputs": selected_input,
-        "unclassified": selected_defects[selected_defects["FailureType"].eq("Fora do escopo")].copy(),
+        "unclassified": selected_defects[selected_defects["FailureType"].isin(["Fora do escopo", "Review pending"])].copy(),
         "source_defect_start": source_defect_dates.min().date() if not source_defect_dates.empty else None,
         "source_defect_end": source_defect_dates.max().date() if not source_defect_dates.empty else None,
     }
