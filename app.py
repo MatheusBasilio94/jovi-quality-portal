@@ -8,6 +8,7 @@ import hashlib
 import importlib
 import sqlite3
 import streamlit as st
+from calendar import monthrange
 from datetime import date, datetime, timedelta
 from html import escape
 from io import BytesIO
@@ -56,7 +57,7 @@ from tools.inspection_store import (
 )
 
 
-APP_VERSION = "v0.6.59"
+APP_VERSION = "v0.6.60"
 
 
 @st.cache_resource(show_spinner=False)
@@ -141,6 +142,7 @@ MODULES = {
 }
 
 VERSION_HISTORY = [
+    ("v0.6.60", "Compare up to 12 months in the SMT and Assembly Monthly KPI Review tables and PowerPoint charts."),
     ("v0.6.59", "Resolve reviewed Assembly classification gaps by station, symptom and repair evidence; show pending or excluded FPY scope."),
     ("v0.6.58", "Classify Assembly Camera_5 as functional, including RearNear SFR failures, and refresh prepared KPI data."),
     ("v0.6.57", "Restore historical Assembly input compatibility: preserve reporting dates inside Excel and use filenames only to disambiguate regional dates. No source files are changed."),
@@ -7087,11 +7089,11 @@ def monthly_kpi_review_page() -> None:
     st.markdown("<div class='smart-report-title'>Monthly KPI Review</div><div class='smart-report-subtitle'>Independent SMT or Assembly monthly review, with the same KPI status, problem and action-plan structure used in the weekly report.</div>", unsafe_allow_html=True)
     today = datetime.now(ZoneInfo("America/Manaus")).date()
     default_month = today.strftime("%Y-%m")
-    controls, area_control, _ = st.columns([0.6, 0.6, 1.8], gap="small")
+    controls, area_control, months_control, _ = st.columns([0.6, 0.6, 0.6, 1.2], gap="small")
     with controls:
         with st.container(key="monthly_kpi_start_month_control"):
             selected_month = st.text_input(
-                "Start date",
+                "Review month",
                 value=default_month,
                 key="monthly_kpi_start_month",
                 persist_state="session",
@@ -7099,20 +7101,33 @@ def monthly_kpi_review_page() -> None:
             ).strip()
     with area_control:
         area = st.segmented_control("Area", ["SMT", "Assembly"], default="SMT", selection_mode="single", key="monthly_kpi_area", persist_state="session") or "SMT"
+    with months_control:
+        month_count = st.selectbox(
+            "Months to compare",
+            options=range(3, 13),
+            help="Includes the review month and the preceding months.",
+            key="monthly_kpi_month_count",
+            persist_state="session",
+        )
     try:
         start_date = datetime.strptime(selected_month, "%Y-%m").date().replace(day=1)
     except ValueError:
-        st.error("Start date must use the YYYY-MM format, for example 2026-08.")
+        st.error("Review month must use the YYYY-MM format, for example 2026-08.")
         return
-    following_month = (start_date.replace(day=28) + timedelta(days=4)).replace(day=1)
-    end_date = following_month - timedelta(days=1)
-    previous_end = start_date - timedelta(days=1)
-    previous_start = previous_end.replace(day=1)
+    if start_date < date(1, month_count, 1):
+        st.error("Choose a later month to compare the selected number of months.")
+        return
+    end_date = start_date.replace(day=monthrange(start_date.year, start_date.month)[1])
+    periods = [(start_date, end_date)]
+    for _ in range(month_count - 1):
+        previous_end = periods[-1][0] - timedelta(days=1)
+        periods.append((previous_end.replace(day=1), previous_end))
+    periods.reverse()
+
+    first_month = periods[0][0]
     period_label = start_date.strftime("%b %Y")
     directory = tuple(item for item in configured_kpi_directory() if item["area"] == area)
-    two_months_ago_end = previous_start - timedelta(days=1)
-    two_months_ago_start = two_months_ago_end.replace(day=1)
-    glue_mode, glue_rules = kpi_review_glue_controls(two_months_ago_start, end_date, "monthly_review") if area == "SMT" else ("Include glue defects", {})
+    glue_mode, glue_rules = kpi_review_glue_controls(first_month, end_date, "monthly_review") if area == "SMT" else ("Include glue defects", {})
     exclude_glue = glue_mode == "Exclude glue defects"
     active_glue_rules = glue_rules if exclude_glue else None
     directory = kpi_review_glue_directory(directory, exclude_glue)
@@ -7120,23 +7135,19 @@ def monthly_kpi_review_page() -> None:
     # KPI Track is authoritative for the monthly result. A defect file may have
     # no row on the final production day simply because that day had no defect;
     # its last defect timestamp is not a reliable file-coverage boundary.
-    totals, daily, errors, total_exceptions, _ = weekly_kpi_review_data(start_date, end_date, glue_rules=active_glue_rules)
-    previous_totals, _, previous_errors, previous_total_exceptions, _ = weekly_kpi_review_data(previous_start, previous_end, glue_rules=active_glue_rules)
-    two_months_ago_end = previous_start - timedelta(days=1)
-    two_months_ago_start = two_months_ago_end.replace(day=1)
-    two_months_ago_totals, _, _, two_months_ago_total_exceptions, _ = weekly_kpi_review_data(
-        two_months_ago_start, two_months_ago_end, glue_rules=active_glue_rules
-    )
-    month_columns = [
-        (two_months_ago_start.strftime("%b"), two_months_ago_totals, two_months_ago_total_exceptions),
-        (previous_start.strftime("%b"), previous_totals, previous_total_exceptions),
-        (start_date.strftime("%b"), totals, total_exceptions),
-    ]
+    month_columns = []
+    errors_by_month = []
+    for period_start, period_end in periods:
+        totals, _, errors, exceptions, _ = weekly_kpi_review_data(period_start, period_end, glue_rules=active_glue_rules)
+        month_columns.append((period_start.strftime("%b %y"), totals, exceptions))
+        errors_by_month.append(errors)
+    _, totals, _ = month_columns[-1]
+    _, previous_totals, _ = month_columns[-2]
     kpi_review_table(directory, month_columns, {}, [])
     with st.expander(f"{area} KPI Graphs · PowerPoint", expanded=False, key=f"monthly_{area.lower()}_graphs", on_change="rerun") as charts:
         if charts.open:
             st.caption(
-                "Each chart uses the same three monthly values and target as the table above. "
+                "Each chart uses the same months and target as the table above. "
                 "Use ⧉ to copy a compact, high-resolution PNG or PPT to download a vector SVG "
                 "sized 16.17 cm × 8.17 cm."
             )
@@ -7156,17 +7167,17 @@ def monthly_kpi_review_page() -> None:
                         figure,
                         image_filename=(
                             f"quality_monthly_{area.lower()}_{chart_name}_"
-                            f"{two_months_ago_start.strftime('%Y%m')}_{start_date.strftime('%Y%m')}"
+                            f"{first_month.strftime('%Y%m')}_{start_date.strftime('%Y%m')}"
                         ),
                     )
     if glue_mode == "Compare scenarios":
         excluded_columns = []
-        for (label, _, _), (period_start, period_end) in zip(month_columns, [
-            (two_months_ago_start, two_months_ago_end), (previous_start, previous_end), (start_date, end_date),
-        ]):
-            excluded = weekly_kpi_review_data(period_start, period_end, glue_rules=glue_rules)
-            excluded_columns.append((label, excluded[0], excluded[3]))
+        for (label, _, _), (period_start, period_end) in zip(month_columns, periods):
+            excluded_totals, _, _, excluded_exceptions, _ = weekly_kpi_review_data(period_start, period_end, glue_rules=glue_rules)
+            excluded_columns.append((label, excluded_totals, excluded_exceptions))
         kpi_review_glue_comparison(directory, month_columns, excluded_columns, {}, {}, [], {}, {}, "monthly_review")
+    errors = errors_by_month[-1]
+    previous_errors = errors_by_month[-2]
     if errors.get(area):
         st.info(f"{area}: {errors[area]}")
     if previous_errors.get(area):
